@@ -13,9 +13,14 @@ Dispatcher(
     {
         "greet": greet,          # a callable: its signature IS the parser
         "db": "mytool.db",       # a module path: lazy-imported on dispatch
+        "cache": Dispatcher(     # a nested group, listed with its doc
+            "mytool cache", {"clear": clear}, doc="Cache tools."
+        ),
     },
 ).run()
 ```
+
+`run(argv=None)` dispatches `argv` (default `sys.argv[1:]`) and returns the leaf's `int` result as the exit code, `0` for anything else, so `main = Dispatcher(...).run` serves as a console-script entry point and `main(["greet", "ada"])` drives it from tests.
 
 A callable (or a module's `main`) maps to CLI arguments by signature:
 

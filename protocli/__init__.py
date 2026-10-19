@@ -1,8 +1,11 @@
 """Signature-driven CLI dispatcher.
 
-Command values are either module paths (``str``) for lazy import, or callables
-for direct invocation. Module-backed commands support nested dispatch (set a
-module-level ``_dispatcher``) or signature-driven argument parsing.
+Command values are module paths (``str``) for lazy import, callables for direct
+invocation, or ``Dispatcher`` instances for an inline nested group. Module-backed
+commands support nested dispatch (set a module-level ``_dispatcher``) or
+signature-driven argument parsing. ``run`` returns the leaf's ``int`` result as
+the exit code (``0`` for anything else), so ``main = Dispatcher(...).run`` works
+as a console-script entry point.
 
 Argument handling: if the leaf's ``main`` (or a callable target) takes no
 parameters, the dispatcher intercepts ``-h``/``--help`` and prints
@@ -251,25 +254,42 @@ def _sig_completions(fn: Callable, rest: list[str]) -> list[str]:
     return values if on_value else values + list(flags)
 
 
+def _exit_code(result: object) -> int:
+    return result if isinstance(result, int) and not isinstance(result, bool) else 0
+
+
+@dataclass(frozen=True)
+class _Leaf:
+    fn: Callable
+    complete: Callable[[list[str]], list[str]] | None = None
+
+
 class Dispatcher:
     """Unified CLI dispatcher.
 
     Construct directly with an explicit command dict, or via ``from_package``
     for auto-discovery. Dict values that are ``str`` are treated as module
-    paths (lazy-imported on dispatch); callables are invoked directly. Leaf
+    paths (lazy-imported on dispatch); callables are invoked directly; a
+    ``Dispatcher`` is a nested group, listed with its ``doc``. Leaf
     ``main()`` / callable targets either take no params (dispatcher handles
     ``--help`` via docstring) or accept signature-driven args (argparse owns
     ``--help`` and parsing).
     """
 
-    def __init__(self, prog: str, commands: dict[str, str | Callable]):
+    def __init__(
+        self,
+        prog: str,
+        commands: dict[str, "str | Callable | Dispatcher"],
+        doc: str = "",
+    ):
         self._prog = prog
         self._commands = commands
+        self.doc = doc
 
     @classmethod
     def from_package(cls, package: str, prog: str | None = None) -> "Dispatcher":
         mod = importlib.import_module(package)
-        commands: dict[str, str | Callable] = {
+        commands: dict[str, str | Callable | Dispatcher] = {
             m.name: f"{package}.{m.name}"
             for m in pkgutil.iter_modules(mod.__path__)
             if m.name not in _SKIP and not m.name.startswith("_")
@@ -283,28 +303,32 @@ class Dispatcher:
         """Return nested command tree. Leaves are ``None``."""
         result: dict[str, dict | None] = {}
         for cmd in self.commands():
-            target = self._commands[cmd]
-            if callable(target):
-                result[cmd] = None
-                continue
             try:
-                mod = importlib.import_module(target)
+                node, _ = self._resolve(cmd)
             except ImportError:
-                result[cmd] = None
-                continue
-            child = getattr(mod, DISP_VAR, None)
-            result[cmd] = child.tree() if child is not None else None
+                node = None
+            result[cmd] = node.tree() if isinstance(node, Dispatcher) else None
         return result
 
-    def _get_doc(self, cmd: str) -> str:
+    def _resolve(self, cmd: str) -> "tuple[Dispatcher | _Leaf, str | None]":
+        """The command's node and doc; ``ImportError`` if its module won't import."""
         target = self._commands[cmd]
+        if isinstance(target, Dispatcher):
+            return target, target.doc
         if callable(target):
-            return (target.__doc__ or "").strip().split("\n")[0]
+            return _Leaf(target), target.__doc__
+        mod = importlib.import_module(target)
+        child = getattr(mod, DISP_VAR, None)
+        if child is not None:
+            return child, mod.__doc__
+        return _Leaf(mod.main, getattr(mod, COMP_FUN, None)), mod.__doc__
+
+    def _get_doc(self, cmd: str) -> str:
         try:
-            mod = importlib.import_module(target)
-            return (mod.__doc__ or "").strip().split("\n")[0]
+            _, doc = self._resolve(cmd)
         except ImportError:
             return ""
+        return (doc or "").strip().split("\n")[0]
 
     def _help_lines(self) -> list[str]:
         cmds = self.commands()
@@ -322,27 +346,18 @@ class Dispatcher:
         sections.append(self._help_lines())
         for cmd in self.commands():
             prog = f"{self._prog} {cmd}"
-            target = self._commands[cmd]
-            if callable(target):
-                sig = _sig_help(prog, target)
-                if sig:
-                    sections.append(sig)
-                continue
             try:
-                mod = importlib.import_module(target)
+                node, _ = self._resolve(cmd)
             except ImportError:
                 continue
-            child = getattr(mod, DISP_VAR, None)
-            if child is not None:
-                child._collect_help_all(sections)
+            if isinstance(node, Dispatcher):
+                node._collect_help_all(sections)
                 continue
-            sig = _sig_help(prog, mod.main)
+            sig = _sig_help(prog, node.fn)
             if sig:
                 sections.append(sig)
-                continue
-            complete_fn = getattr(mod, COMP_FUN, None)
-            if complete_fn:
-                subs = complete_fn([])
+            elif node.complete is not None:
+                subs = node.complete([])
                 if subs:
                     sections.append([prog, f"  {', '.join(subs)}"])
 
@@ -353,16 +368,13 @@ class Dispatcher:
         if text:
             print(text)
 
-    def _invoke(
-        self, prog: str, fn: Callable, rest: list[str], doc: str | None
-    ) -> None:
+    def _invoke(self, prog: str, fn: Callable, rest: list[str], doc: str | None) -> int:
         sys.argv = [prog, *rest]
         if not inspect.signature(fn).parameters:
             if rest[:1] in _HELP_FLAGS:
                 self._print_leaf_help(prog, doc)
-                return
-            fn()
-            return
+                return 0
+            return _exit_code(fn())
         parser = _build_parser(prog, fn)
         parsed = parser.parse_args(rest)
         call_args, call_kwargs = [], {}
@@ -374,69 +386,52 @@ class Dispatcher:
                 call_kwargs[pname] = val
             else:
                 call_args.append(val)
-        fn(*call_args, **call_kwargs)
+        return _exit_code(fn(*call_args, **call_kwargs))
 
-    def run(self) -> None:
-        argv = sys.argv[1:]
-        cmds = self.commands()
+    def run(self, argv: Sequence[str] | None = None) -> int:
+        """Dispatch ``argv`` (default ``sys.argv[1:]``); return the exit code."""
+        argv = list(sys.argv[1:] if argv is None else argv)
 
-        if not argv or [argv[0]] in _HELP_FLAGS:
+        if not argv or argv[:1] in _HELP_FLAGS:
             print("\n".join(self._help_lines()))
-            return
+            return 0
 
         if argv[0] == "--help-all":
             sections: list[list[str]] = []
             self._collect_help_all(sections)
             print("\n\n".join("\n".join(s) for s in sections))
-            return
+            return 0
 
         if argv[0] == "--complete":
             for line in self.get_completions(argv[1:]):
                 print(line)
-            return
+            return 0
 
         cmd, *rest = argv
-        if cmd not in cmds:
+        if cmd not in self._commands:
             print(f"Unknown command: {cmd}", file=sys.stderr)
             raise SystemExit(1)
-
-        target = self._commands[cmd]
-        prog = f"{self._prog} {cmd}"
-
-        if callable(target):
-            self._invoke(prog, target, rest, target.__doc__)
-            return
-
         try:
-            mod = importlib.import_module(target)
+            node, doc = self._resolve(cmd)
         except ImportError as e:
             print(f"command {cmd!r} is unavailable: {e}", file=sys.stderr)
             raise SystemExit(1)
-        child = getattr(mod, DISP_VAR, None)
-        if child is not None:
-            sys.argv = [prog, *rest]
-            child.run()
-            return
-        self._invoke(prog, mod.main, rest, mod.__doc__)
+        if isinstance(node, Dispatcher):
+            return node.run(rest)
+        return self._invoke(f"{self._prog} {cmd}", node.fn, rest, doc)
 
     def get_completions(self, args: list[str]) -> list[str]:
-        cmds = self.commands()
         if not args:
-            return cmds
+            return self.commands()
         cmd, *rest = args
-        if cmd not in cmds:
+        if cmd not in self._commands:
             return []
-        target = self._commands[cmd]
-        if callable(target):
-            return _sig_completions(target, rest)
         try:
-            mod = importlib.import_module(target)
+            node, _ = self._resolve(cmd)
         except ImportError:
             return []
-        child = getattr(mod, DISP_VAR, None)
-        if child is not None:
-            return child.get_completions(rest)
-        complete_fn = getattr(mod, COMP_FUN, None)
-        if complete_fn is not None:
-            return complete_fn(rest)
-        return _sig_completions(mod.main, rest)
+        if isinstance(node, Dispatcher):
+            return node.get_completions(rest)
+        if node.complete is not None:
+            return node.complete(rest)
+        return _sig_completions(node.fn, rest)

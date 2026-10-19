@@ -273,3 +273,57 @@ def test_from_package(tmp_path, monkeypatch) -> None:
     assert disp.commands() == ["hello"]
     monkeypatch.setattr(sys, "argv", ["fakepkg", "hello"])
     disp.run()
+
+
+def test_run_returns_the_leaf_exit_code() -> None:
+    def fail(code: int) -> int:
+        return code
+
+    def check() -> bool:
+        return True
+
+    disp = Dispatcher("prog", {"fail": fail, "check": check, "noop": lambda: None})
+    assert disp.run(["fail", "3"]) == 3
+    assert disp.run(["check"]) == 0
+    assert disp.run(["noop"]) == 0
+    assert disp.run([]) == 0
+
+
+def test_dispatcher_as_command_value(capsys) -> None:
+    calls = []
+
+    def export(*, out: str = "schemas") -> None:
+        calls.append(out)
+
+    group = Dispatcher("prog schema", {"export": export}, doc="Schema tools.")
+    disp = Dispatcher("prog", {"schema": group})
+    disp.run(["schema", "export", "--out", "x"])
+    assert calls == ["x"]
+    assert disp.tree() == {"schema": {"export": None}}
+    assert disp.get_completions(["schema", "export"]) == ["--out"]
+
+    disp.run([])
+    assert "schema  Schema tools." in capsys.readouterr().out
+    disp.run(["--help-all"])
+    assert "usage: prog schema export" in capsys.readouterr().out
+
+
+def test_param_help_from_docstring_args() -> None:
+    def fn(source: str, *, version: str | None = None, force: bool = False) -> None:
+        """Pull a dataset.
+
+        Args:
+            source: where to pull from
+            version (str): published version,
+                latest when omitted
+            force: overwrite 100% of the cache
+
+        Returns:
+            nothing
+        """
+
+    text = _build_parser("prog", fn).format_help()
+    assert "where to pull from" in text
+    assert "published version, latest when omitted" in text
+    assert "overwrite 100% of the cache" in text
+    assert "nothing" not in text
