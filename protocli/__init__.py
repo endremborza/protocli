@@ -26,7 +26,8 @@ it. Signature → CLI shape:
 - ``Annotated[str, Complete(f)]`` → shell candidates from ``f()``, computed
                                   only when completion is requested
 
-Argparse owns ``--help`` and error messages for signature-dispatched leaves.
+Argparse owns ``--help`` and error messages for signature-dispatched leaves. A
+parameter's help text comes from the function's Google-style ``Args:`` section.
 
 Completion resolves which parameter the cursor sits on — positionals included,
 variadics absorbing the tail — and offers that parameter's ``Literal`` choices
@@ -39,6 +40,7 @@ import argparse
 import importlib
 import inspect
 import pkgutil
+import re
 import sys
 import types
 import typing
@@ -51,6 +53,8 @@ _SKIP = frozenset({"__main__", "__init__", "constants", "cli"})
 DISP_VAR = "_dispatcher"
 COMP_FUN = "get_completions"
 _HELP_FLAGS = (["-h"], ["--help"])
+_ARGS_HEADERS = frozenset({"Args:", "Arguments:"})
+_PARAM_LINE = re.compile(r"\*{0,2}(\w+)(?:\s*\([^)]*\))?:\s*(.*)")
 
 # Sentinel requesting the shell's native pathname completion — it handles ``~``,
 # ``/``, ``$VAR`` and absolute/relative paths, which a static candidate list
@@ -124,16 +128,52 @@ def _csv_of(elem: type) -> Callable[[str], list]:
     return parse
 
 
+def _depth(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _param_docs(doc: str | None) -> dict[str, str]:
+    """``{param: description}`` from a Google-style ``Args:`` docstring section.
+
+    An entry is ``name: text`` or ``name (type): text``; deeper-indented lines
+    continue it; a blank or dedented line ends the section.
+    """
+    lines = inspect.cleandoc(doc or "").splitlines()
+    header = next(
+        (i for i, ln in enumerate(lines) if ln.strip() in _ARGS_HEADERS), None
+    )
+    if header is None:
+        return {}
+    base = _depth(lines[header])
+    out: dict[str, str] = {}
+    entry_depth = name = None
+    for line in lines[header + 1 :]:
+        depth = _depth(line)
+        if not line.strip() or depth <= base:
+            break
+        entry_depth = entry_depth or depth
+        match = _PARAM_LINE.fullmatch(line.strip()) if depth == entry_depth else None
+        if match:
+            name = match[1]
+            out[name] = match[2]
+        elif name is not None:
+            out[name] += " " + line.strip()
+    return out
+
+
 def _build_parser(prog: str, fn: Callable) -> argparse.ArgumentParser:
     """Generate an argparse parser from ``fn``'s signature."""
     sig = inspect.signature(fn)
     hints = typing.get_type_hints(fn, include_extras=True)
     doc = (fn.__doc__ or "").strip().split("\n", 1)[0]
+    helps = _param_docs(fn.__doc__)
     parser = argparse.ArgumentParser(prog=prog, description=doc)
     for name, param in sig.parameters.items():
         raw_ann = hints.get(name, str)
         ann, choices, _ = _unwrap_annotation(raw_ann)
         kwargs: dict = {}
+        if name in helps:
+            kwargs["help"] = helps[name].replace("%", "%%")
         if choices is not None:
             kwargs["choices"] = choices
         kind = param.kind

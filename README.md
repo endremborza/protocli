@@ -36,6 +36,18 @@ def greet(
 ): ...
 ```
 
+Each parameter's `--help` text comes from the function's Google-style `Args:` section; continuation lines are joined:
+
+```python
+def pull(source: str, *, dest: str | None = None):
+    """Download a published dataset.
+
+    Args:
+        source: project URL or path
+        dest: target directory, the pull cache when omitted
+    """
+```
+
 ## Dynamic completions
 
 `Literal` fixes a closed set the parser enforces. `Complete` carries candidates the parser never sees — computed on demand, when the shell asks and only then:
