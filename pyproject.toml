@@ -20,3 +20,11 @@ path = "protocli/__init__.py"
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["protocli/tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]
