@@ -273,7 +273,8 @@ def _sig_completions(fn: Callable, rest: list[str]) -> list[str]:
 
     The parameter under the cursor contributes its ``Literal`` choices or its
     ``Complete`` values; flags are legal wherever a positional is, so they are
-    appended — but not on a flag's own value, where nothing else is.
+    appended — but not on a flag's own value, where nothing else is. A flag
+    already given is not offered again: none repeats, the last one wins.
     """
     sig = inspect.signature(fn)
     if not sig.parameters:
@@ -281,8 +282,10 @@ def _sig_completions(fn: Callable, rest: list[str]) -> list[str]:
     hints = typing.get_type_hints(fn, include_extras=True)
     flags = _flags_of(sig, hints)
     param, bound, on_value = _cursor_param(sig, flags, rest)
+    typed = {tok.split("=", 1)[0] for tok in rest}
+    unused = [f for f in flags if f not in typed]
     if param is None:
-        return list(flags)
+        return unused
     _, choices, completer = _unwrap_annotation(hints.get(param.name, str))
     values = completer.resolve() if completer is not None else list(choices or [])
     if FILE_COMPLETION in values:
@@ -291,7 +294,7 @@ def _sig_completions(fn: Callable, rest: list[str]) -> list[str]:
     if param.kind is inspect.Parameter.VAR_POSITIONAL and not repeat:
         given = set(bound)
         values = [v for v in values if v not in given]
-    return values if on_value else values + list(flags)
+    return values if on_value else values + unused
 
 
 def _exit_code(result: object) -> int:

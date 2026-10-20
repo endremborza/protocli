@@ -185,7 +185,7 @@ def test_positional_completion() -> None:
     assert disp.get_completions(["cmd", "ruff"]) == ["--force"]
     assert disp.get_completions(["cmd", "ruff", "1.2"]) == ["--force"]
     # a flag anywhere before the cursor does not consume a positional slot
-    assert disp.get_completions(["cmd", "--force"]) == ["ruff", "uv", "--force"]
+    assert disp.get_completions(["cmd", "--force"]) == ["ruff", "uv"]
 
 
 def test_literal_positional_completes() -> None:
@@ -227,12 +227,12 @@ def test_flag_value_completion() -> None:
     ) -> None: ...
 
     disp = Dispatcher("prog", {"cmd": fn})
-    flags = ["--voice", "--speed", "--loud"]
     assert disp.get_completions(["cmd", "--voice"]) == ["ana", "bo"]
-    # a consumed flag value moves the cursor on; a store_true consumes nothing
-    assert disp.get_completions(["cmd", "--voice", "ana"]) == flags
-    assert disp.get_completions(["cmd", "--loud"]) == flags
-    assert disp.get_completions(["cmd", "--voice=ana"]) == flags
+    # a consumed flag value moves the cursor on; a store_true consumes nothing;
+    # a given flag is not offered again
+    assert disp.get_completions(["cmd", "--voice", "ana"]) == ["--speed", "--loud"]
+    assert disp.get_completions(["cmd", "--loud"]) == ["--voice", "--speed"]
+    assert disp.get_completions(["cmd", "--voice=ana"]) == ["--speed", "--loud"]
     # a value-less flag with no candidates offers nothing rather than flags
     assert disp.get_completions(["cmd", "--speed"]) == []
 

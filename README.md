@@ -65,7 +65,7 @@ def deploy(*names: Machine, config: Annotated[str, FILES] = ""): ...
 
 The completer runs on the `--complete` path alone — never on dispatch, never under `--help-all`. Its values are advisory and never become argparse `choices`, so an unknown value reaches the function and is rejected there, with the function's own error. That is the difference from `Literal`, and the reason the two are exclusive on one parameter.
 
-Completion resolves which parameter the cursor sits on, so positionals, variadics and flag values all complete. A module can instead expose a `get_completions(rest)` hook when candidates depend on more than one argument, or its own nested `_dispatcher = Dispatcher(...)`.
+Completion resolves which parameter the cursor sits on, so positionals, variadics and flag values all complete, and a flag already given is not offered again. A module can instead expose a `get_completions(rest)` hook when candidates depend on more than one argument, or its own nested `_dispatcher = Dispatcher(...)`.
 
 `mytool --help-all` prints every parser in the tree; `mytool --complete <args…>`
 emits completion candidates for shell integration.
