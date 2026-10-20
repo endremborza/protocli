@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 import sys
 import types
 import typing
@@ -242,6 +244,38 @@ def test_file_completion_stays_the_sole_candidate() -> None:
 
     disp = Dispatcher("prog", {"cmd": fn})
     assert disp.get_completions(["cmd"]) == [FILE_COMPLETION]
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_bash_completion_script(monkeypatch, capsys) -> None:
+    _run(Dispatcher("prog", {}), "--bash-completion", monkeypatch=monkeypatch)
+    script = capsys.readouterr().out
+    # the fake tool lists two names plus the argv it received, or the files
+    # sentinel when the word before the cursor is "f"
+    setup = r"""alias pa='prog run fast'
+prog() {
+    if [[ ${*: -1} == f ]]; then printf '\033FILES\n'
+    else printf '%s\n' alpha beta "$@"; fi
+}
+"""
+    probe = r"""complete -p prog pa
+COMP_WORDS=(prog al) COMP_CWORD=1
+_proto_complete prog; echo "${COMPREPLY[*]}"
+COMP_WORDS=(pa x '') COMP_CWORD=2
+_proto_alias_complete pa; echo "${COMPREPLY[*]}"
+COMP_WORDS=(prog f '') COMP_CWORD=2
+_proto_complete prog 2>/dev/null; echo "${#COMPREPLY[@]}"
+"""
+    out = subprocess.run(
+        ["bash", "-c", setup + script + probe], capture_output=True, text=True
+    ).stdout.splitlines()
+    assert out == [
+        "complete -F _proto_complete prog",
+        "complete -F _proto_alias_complete pa",
+        "alpha",
+        "alpha beta --complete run fast x",
+        "0",
+    ]
 
 
 def test_completers_run_only_for_completion(monkeypatch) -> None:

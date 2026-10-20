@@ -34,6 +34,9 @@ variadics absorbing the tail — and offers that parameter's ``Literal`` choices
 or its ``Complete`` values. A ``Complete`` is advisory and never becomes
 argparse ``choices``: an unknown value reaches the function and is rejected
 there, with the function's own error rather than argparse's.
+
+``--bash-completion`` prints the bash script that completes the tool and every
+alias onto it, by calling ``--complete`` on each TAB.
 """
 
 import argparse
@@ -41,11 +44,13 @@ import importlib
 import inspect
 import pkgutil
 import re
+import shlex
 import sys
 import types
 import typing
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 __version__ = "0.3.1"
 
@@ -59,9 +64,10 @@ _PARAM_LINE = re.compile(r"\*{0,2}(\w+)(?:\s*\([^)]*\))?:\s*(.*)")
 # Sentinel requesting the shell's native pathname completion — it handles ``~``,
 # ``/``, ``$VAR`` and absolute/relative paths, which a static candidate list
 # cannot. Reached as ``Annotated[str, FILES]`` or returned by a leaf's
-# ``get_completions``, and valid only as the sole candidate. Recognised by the
-# ``_proto_complete`` bash function; keep the two literals in sync.
+# ``get_completions``, and valid only as the sole candidate. The
+# ``--bash-completion`` script recognises it.
 FILE_COMPLETION = "\x1bFILES"
+_BASH_SCRIPT = Path(__file__).with_name("complete.bash")
 
 
 @dataclass(frozen=True)
@@ -297,6 +303,14 @@ def _sig_completions(fn: Callable, rest: list[str]) -> list[str]:
     return values if on_value else values + unused
 
 
+def _bash_completion(prog: str) -> str:
+    files = "$'" + FILE_COMPLETION.encode("unicode_escape").decode() + "'"
+    script = _BASH_SCRIPT.read_text()
+    return script.replace("__PROTO_FILES__", files).replace(
+        "__PROTO_PROG__", shlex.quote(prog)
+    )
+
+
 def _exit_code(result: object) -> int:
     return result if isinstance(result, int) and not isinstance(result, bool) else 0
 
@@ -448,6 +462,10 @@ class Dispatcher:
         if argv[0] == "--complete":
             for line in self.get_completions(argv[1:]):
                 print(line)
+            return 0
+
+        if argv[0] == "--bash-completion":
+            print(_bash_completion(self._prog), end="")
             return 0
 
         cmd, *rest = argv

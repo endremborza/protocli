@@ -67,11 +67,24 @@ The completer runs on the `--complete` path alone — never on dispatch, never u
 
 Completion resolves which parameter the cursor sits on, so positionals, variadics and flag values all complete, and a flag already given is not offered again. A module can instead expose a `get_completions(rest)` hook when candidates depend on more than one argument, or its own nested `_dispatcher = Dispatcher(...)`.
 
-`mytool --help-all` prints every parser in the tree; `mytool --complete <args…>`
-emits completion candidates for shell integration.
+`mytool --help-all` prints every parser in the tree.
 
 Auto-discovery over a package's public modules:
 
 ```python
 Dispatcher.from_package("mytool").run()
+```
+
+## Bash completion
+
+`mytool --bash-completion` prints the bash script that completes `mytool` and every alias onto it; on each TAB it asks `mytool --complete <words before the cursor>` for candidates. Load it from `~/.bashrc`, after the aliases:
+
+```bash
+eval "$(mytool --bash-completion)"
+```
+
+To start the tool only on its first TAB, put this line in a file named after the tool in `~/.local/share/bash-completion/completions/`. The line is the same for every tool, and an alias onto the tool completes once the tool's script has loaded:
+
+```bash
+eval "$("${BASH_SOURCE##*/}" --bash-completion 2>/dev/null)"
 ```
