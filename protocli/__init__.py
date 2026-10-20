@@ -52,7 +52,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 _SKIP = frozenset({"__main__", "__init__", "constants", "cli"})
 DISP_VAR = "_dispatcher"
