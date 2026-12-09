@@ -48,7 +48,7 @@ import shlex
 import sys
 import types
 import typing
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -373,7 +373,7 @@ class Dispatcher:
     def __init__(
         self,
         prog: str,
-        commands: dict[str, "str | Callable | Dispatcher"],
+        commands: Mapping[str, "str | Callable | Dispatcher"],
         doc: str = "",
     ):
         self._prog = prog
@@ -383,7 +383,7 @@ class Dispatcher:
     @classmethod
     def from_package(cls, package: str, prog: str | None = None) -> "Dispatcher":
         mod = importlib.import_module(package)
-        commands: dict[str, str | Callable | Dispatcher] = {
+        commands = {
             m.name: f"{package}.{m.name}"
             for m in pkgutil.iter_modules(mod.__path__)
             if m.name not in _SKIP and not m.name.startswith("_")
