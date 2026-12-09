@@ -9,8 +9,10 @@ import pytest
 from protocli import (
     FILE_COMPLETION,
     FILES,
+    Command,
     Complete,
     Dispatcher,
+    Flag,
     _build_parser,
     _unwrap_annotation,
 )
@@ -128,11 +130,40 @@ def test_module_and_nested_dispatch(monkeypatch, capsys) -> None:
     _run(disp, "leaf", monkeypatch=monkeypatch)
     _run(disp, "nest", "ping", monkeypatch=monkeypatch)
     assert calls == ["ran", "pong"]
-    assert disp.tree() == {"leaf": None, "nest": {"ping": None}}
+    assert disp.tree() == Command(
+        children={
+            "leaf": Command(module="fake_leaf"),
+            "nest": Command(children={"ping": Command()}, module="fake_nested"),
+        }
+    )
 
     _run(disp, "leaf", "-h", monkeypatch=monkeypatch)
     out = capsys.readouterr().out
     assert "Usage: prog leaf [args...]" in out and "Leaf docs." in out
+
+
+def test_tree_carries_leaf_options_and_modules() -> None:
+    def land(
+        target: str,
+        *,
+        split: typing.Literal["loose", "normal"] = "normal",
+        squash: bool = False,
+        only: list[int] = [],
+    ) -> None: ...
+
+    disp = Dispatcher("prog", {"land": land, "gone": "protocli_no_such_module"})
+    assert disp.tree().children == {
+        "gone": Command(module="protocli_no_such_module"),
+        "land": Command(
+            flags={
+                "-h": Flag(False),
+                "--help": Flag(False),
+                "--split": Flag(True, ("loose", "normal")),
+                "--squash": Flag(False),
+                "--only": Flag(True),
+            }
+        ),
+    }
 
 
 def test_unknown_command_exits(monkeypatch) -> None:
@@ -333,7 +364,21 @@ def test_dispatcher_as_command_value(capsys) -> None:
     disp = Dispatcher("prog", {"schema": group})
     disp.run(["schema", "export", "--out", "x"])
     assert calls == ["x"]
-    assert disp.tree() == {"schema": {"export": None}}
+    assert disp.tree() == Command(
+        children={
+            "schema": Command(
+                children={
+                    "export": Command(
+                        flags={
+                            "-h": Flag(False),
+                            "--help": Flag(False),
+                            "--out": Flag(True),
+                        }
+                    )
+                }
+            )
+        }
+    )
     assert disp.get_completions(["schema", "export"]) == ["--out"]
 
     disp.run([])

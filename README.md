@@ -69,6 +69,8 @@ Completion resolves which parameter the cursor sits on, so positionals, variadic
 
 `mytool --help-all` prints every parser in the tree.
 
+`Dispatcher.tree()` returns the whole CLI as data, for tools that check command lines written elsewhere (docs, scripts) against it: a `Command` per node, with `children` for a group, `flags` for a leaf protocli parses (a `Flag` per option: whether it takes a value, and its `Literal` choices), neither for a leaf that reads `sys.argv` itself or a module that will not import, and the `module` the command loads from.
+
 Auto-discovery over a package's public modules:
 
 ```python

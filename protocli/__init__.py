@@ -96,6 +96,30 @@ class Complete:
 FILES = Complete((FILE_COMPLETION,))
 
 
+@dataclass(frozen=True)
+class Flag:
+    """A leaf's option: whether it takes a value, and the values it is limited to."""
+
+    takes_value: bool
+    choices: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Command:
+    """A node of ``Dispatcher.tree()``.
+
+    A group has ``children``. A leaf protocli parses has ``flags``: every option
+    its parser takes, ``-h``/``--help`` included. A leaf that reads ``sys.argv``
+    itself, or a command whose module will not import, has neither, so any words
+    may follow it. ``module`` is the module the command loads from, ``None`` for
+    a callable or an inline ``Dispatcher``.
+    """
+
+    children: "dict[str, Command] | None" = None
+    flags: dict[str, Flag] | None = None
+    module: str | None = None
+
+
 def _unwrap_annotation(ann: object) -> tuple[object, list | None, Complete | None]:
     """Return ``(base_type, choices_or_None, completer_or_None)``.
 
@@ -237,6 +261,19 @@ def _flags_of(
     return out
 
 
+def _leaf_flags(fn: Callable) -> dict[str, Flag] | None:
+    """The options ``_build_parser`` gives ``fn``; ``None`` if it reads argv itself."""
+    sig = inspect.signature(fn)
+    if not sig.parameters:
+        return None
+    hints = typing.get_type_hints(fn, include_extras=True)
+    flags = {opt: Flag(False) for [opt] in _HELP_FLAGS}
+    for opt, (param, takes_value) in _flags_of(sig, hints).items():
+        _, choices, _ = _unwrap_annotation(hints.get(param.name, str))
+        flags[opt] = Flag(takes_value, tuple(map(str, choices)) if choices else None)
+    return flags
+
+
 def _cursor_param(
     sig: inspect.Signature, flags: dict, rest: list[str]
 ) -> tuple[inspect.Parameter | None, list[str], bool]:
@@ -356,16 +393,20 @@ class Dispatcher:
     def commands(self) -> list[str]:
         return sorted(self._commands)
 
-    def tree(self) -> dict[str, dict | None]:
-        """Return nested command tree. Leaves are ``None``."""
-        result: dict[str, dict | None] = {}
-        for cmd in self.commands():
-            try:
-                node, _ = self._resolve(cmd)
-            except ImportError:
-                node = None
-            result[cmd] = node.tree() if isinstance(node, Dispatcher) else None
-        return result
+    def tree(self) -> Command:
+        """The whole CLI as data: every group, leaf and option, each module imported."""
+        return Command(children={cmd: self._subtree(cmd) for cmd in self.commands()})
+
+    def _subtree(self, cmd: str) -> Command:
+        target = self._commands[cmd]
+        module = target if isinstance(target, str) else None
+        try:
+            node, _ = self._resolve(cmd)
+        except ImportError:
+            return Command(module=module)
+        if isinstance(node, Dispatcher):
+            return Command(children=node.tree().children, module=module)
+        return Command(flags=_leaf_flags(node.fn), module=module)
 
     def _resolve(self, cmd: str) -> "tuple[Dispatcher | _Leaf, str | None]":
         """The command's node and doc; ``ImportError`` if its module won't import."""
